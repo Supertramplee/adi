@@ -1,0 +1,179 @@
+.aip-desktop {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+}
+.aip-desktop .layout-host { flex: 1; }
+.aip-loading {
+  display: grid;
+  height: 100%;
+  padding: 16px;
+  place-content: center;
+  justify-items: center;
+  gap: 12px;
+  color: #63728a;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.aip-bar {
+  flex: none;
+  container: project / inline-size;
+  max-height: min(62%, 480px);
+  overflow: auto;
+  padding: 9px 12px;
+  border-bottom: 1px solid #dce3ef;
+  background: #fff;
+  line-height: 1.55;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.aip-bar.aip-unbound {
+  max-height: 100%;
+  border-bottom: none;
+  flex: 1;
+}
+.aip-summary {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 2px 12px;
+}
+.aip-label,
+.aip-location,
+.aip-history span,
+.aip-bar p {
+  color: #63728a;
+}
+.aip-label { font-size: 11px; }
+.aip-root,
+.aip-bar button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  max-width: 100%;
+}
+.aip-root { color: #475874; }
+.aip-root svg { flex: none; }
+.aip-root bdi,
+.aip-current span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.aip-demo {
+  border-radius: 4px;
+  padding: 1px 5px;
+  color: #4666ac;
+  background: #edf3ff;
+  font-size: 11px;
+}
+.aip-bar button {
+  justify-content: center;
+  border-radius: 5px;
+  font-weight: 500;
+  padding: 4px 6px;
+  color: #455671;
+}
+.aip-bar .aip-current {
+  justify-self: start;
+  padding-inline: 0;
+  color: #152742;
+  font-size: 13px;
+  font-weight: 600;
+}
+.aip-bar .aip-current:disabled { opacity: 1; }
+.aip-bar button:not(:disabled):hover,
+.aip-bar button[aria-pressed='true'] {
+  color: #2958dc;
+  background: #edf2fa;
+}
+.aip-bar button.aip-primary {
+  padding: 5px 9px;
+  color: white;
+  background: #315ee8;
+}
+.aip-bar button.aip-primary:not(:disabled):hover { color: white; background: #244fc2; }
+.aip-bar button.aip-remove { color: #b92945; }
+.aip-actions,
+.aip-buttons,
+.aip-detail-head,
+.aip-saved {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.aip-actions,
+.aip-buttons {
+  flex-wrap: wrap;
+  margin-top: 7px;
+}
+.aip-actions:empty { display: none; }
+.aip-actions .aip-primary { margin-left: auto; }
+.aip-detail {
+  margin-top: 8px;
+  background: #f6f8fb;
+  border: 1px solid #e0e5ee;
+  border-radius: 7px;
+  padding: 8px 10px;
+}
+.aip-detail-head {
+  justify-content: space-between;
+  margin-bottom: 3px;
+}
+.aip-detail-head strong { font-size: 13px; }
+.aip-location { margin-bottom: 7px; user-select: text; }
+.aip-bar p { margin: 5px 0 0; }
+.aip-bar select {
+  max-width: 100%;
+  min-width: 0;
+  padding: 5px;
+  background: #fff;
+  border: 1px solid #d5dfef;
+  border-radius: 5px;
+}
+.aip-detail > select { width: 100%; }
+.aip-buttons select { flex: 1 1 auto; }
+.aip-request,
+.aip-response,
+.aip-history,
+.aip-warning,
+.aip-saved {
+  margin-top: 8px;
+  padding: 6px 8px;
+  border-radius: 5px;
+}
+.aip-bar code { user-select: text; white-space: pre-wrap; font-size: 11px; }
+.aip-request { padding: 0; color: #55637a; }
+.aip-response,
+.aip-history {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+  background: #fff;
+}
+.aip-response code { color: #244fc2; }
+.aip-warning { color: #924e15; background: #fff4e3; }
+.aip-saved { color: #12674e; background: #e5f6f0; }
+.aip-saved span { flex: 1; min-width: 0; }
+.aip-saved svg { flex: none; }
+.aip-bar .aip-help { margin: 12px 0; }
+@container project (max-width: 400px) {
+  .aip-actions { gap: 4px; }
+  .aip-actions button { padding: 4px; }
+  .aip-actions button svg { display: none; }
+  .aip-summary { column-gap: 7px; }
+}
+@container project (max-width: 310px) {
+  .aip-actions button.aip-primary { width: 100%; }
+  .aip-actions { justify-content: space-between; }
+  .aip-detail { padding: 6px; }
+}
+@container project (max-width: 225px) {
+  .aip-summary { grid-template-columns: 1fr auto; }
+  .aip-label { grid-column: 1 / -1; }
+}
+@media (max-width: 320px) {
+  .aip-bar { padding: 7px; }
+}

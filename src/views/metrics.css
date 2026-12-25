@@ -1,0 +1,283 @@
+.metrics-view {
+  container-type: inline-size;
+  height: 100%;
+  overflow: auto;
+  background: #f6f8fb;
+  font-variant-numeric: tabular-nums;
+}
+.metrics-inner {
+  padding: 19px 21px 26px;
+  display: grid;
+  gap: 14px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.metric-threshold {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 13px 16px;
+  flex-wrap: wrap;
+}
+.metric-threshold div {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.metric-threshold b {
+  color: #315ee8;
+  font-size: 16px;
+}
+.metric-threshold input {
+  flex: 1;
+  min-width: 80px;
+  accent-color: #315ee8;
+  cursor: pointer;
+}
+.metric-threshold button {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: #415273;
+  font-size: 12px;
+}
+.metric-threshold p {
+  font-size: 12px;
+  color: #657389;
+  margin: 0;
+}
+.metric-kpis {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  padding: 18px 0;
+  row-gap: 20px;
+}
+.metric-kpis div {
+  display: grid;
+  gap: 7px;
+  padding: 0 17px;
+  border-left: 1px solid #e1e6ee;
+}
+.metric-kpis div:first-child {
+  border: 0;
+}
+.metric-kpis span {
+  color: #52637a;
+  font-size: 13px;
+}
+.metric-kpis strong {
+  font-size: clamp(21px, 2.65cqw, 30px);
+  letter-spacing: -0.03em;
+}
+.metric-kpis small {
+  font-size: 11px;
+  line-height: 1.5;
+  color: #738097;
+}
+.metric-plots {
+  display: grid;
+  grid-template-columns: minmax(320px, 0.87fr) minmax(0, 1.13fr);
+  gap: 14px;
+}
+.metric-matrix {
+  display: grid;
+  grid-template-columns: auto repeat(2, 1fr);
+  grid-template-rows: 26px 75px 75px;
+  align-items: center;
+  text-align: center;
+  gap: 5px;
+  padding: 8px 17px 19px;
+  color: #546580;
+  font-size: 12px;
+}
+.metric-matrix > span {
+  font-size: 10px;
+  white-space: nowrap;
+}
+.matrix-value {
+  display: contents;
+}
+.matrix-value button {
+  height: 100%;
+  display: grid;
+  align-content: center;
+  gap: 3px;
+  background: #fff1e2;
+  color: #a86716;
+  border-radius: 5px;
+}
+.matrix-value strong {
+  font-size: 22px;
+}
+.matrix-value button.matrix-TP {
+  background: #dfe9ff;
+  color: #204bc2;
+}
+.matrix-value button.matrix-TN {
+  background: #daf4ef;
+  color: #037b6c;
+}
+.matrix-value button.matrix-FN {
+  background: #ffeaef;
+  color: #bc3e59;
+}
+.matrix-value button:not(:disabled):hover {
+  box-shadow: inset 0 0 0 1px currentColor;
+}
+.bar-chart {
+  position: relative;
+  margin: 23px 19px 0;
+  display: flex;
+  align-items: flex-end;
+  gap: 3px;
+  height: 166px;
+  background: repeating-linear-gradient(to top, #e7ebf4 0 1px, transparent 1px 25%);
+  border-bottom: 1px solid #c4cee1;
+}
+.bar-slot {
+  flex: 1;
+  display: flex;
+  height: 100%;
+  flex-direction: column;
+  justify-content: end;
+  align-items: stretch;
+  text-align: center;
+  min-width: 0;
+}
+.bar-slot span {
+  font-size: 10px;
+  color: #74819a;
+  padding-bottom: 2px;
+}
+.bar-slot div,
+.distribution-panel .rv-bar span:last-child i {
+  background: #86d8cd;
+}
+.bar-slot b,
+.distribution-panel i {
+  background: #4a73ec;
+}
+.bar-slot:hover {
+  background: #2b58d411;
+}
+.threshold-line {
+  position: absolute;
+  height: 100%;
+  border-left: 1px dashed #cc6a15;
+  pointer-events: none;
+}
+.threshold-line span {
+  position: absolute;
+  white-space: nowrap;
+  top: -15px;
+  font-size: 11px;
+  color: #a25614;
+}
+.score-axis {
+  display: flex;
+  justify-content: space-between;
+  color: #63708a;
+  font-size: 11px;
+  margin: 6px 15px 14px;
+}
+.metric-review {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
+  gap: 0 24px;
+  padding: 2px 16px 9px;
+}
+.metric-review button {
+  font-size: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 11px 3px;
+  border-bottom: 1px solid #eef1f7;
+  gap: 2px;
+}
+.metric-review button:hover {
+  background: #f4f7ff;
+  color: #315ee8;
+}
+@container (max-width:720px) {
+  .metric-kpis,
+  .metric-review {
+    grid-template-columns: 1fr 1fr;
+  }
+  .metric-plots {
+    grid-template-columns: 1fr;
+  }
+  .metric-kpis div:nth-child(3) {
+    border: 0;
+  }
+  .metrics-inner {
+    padding: 12px;
+  }
+}
+@container (max-width:610px) {
+  .metric-review {
+    grid-template-columns: 1fr;
+  }
+  .metric-threshold {
+    gap: 10px;
+  }
+  .metric-kpis div {
+    padding: 0 11px;
+  }
+}
+@container (max-width: 700px) {
+  .metrics-inner {
+    gap: 10px;
+  }
+  .metrics-inner .rv-title {
+    flex-wrap: wrap;
+  }
+  .metrics-inner .rv-title h2 {
+    font-size: 17px;
+  }
+  .metrics-inner .rv-bar {
+    flex-wrap: wrap;
+    min-height: 35px;
+    padding: 6px 10px;
+    gap: 6px;
+  }
+  .metric-kpis {
+    padding: 12px 0;
+    row-gap: 14px;
+  }
+}
+@container (max-width: 350px) {
+  .metrics-inner {
+    padding: 8px;
+    gap: 8px;
+  }
+  .metric-kpis div {
+    padding: 0 7px;
+    min-width: 0;
+  }
+  .metric-kpis strong {
+    font-size: 17px;
+  }
+  .metric-threshold,
+  .metric-review,
+  .metric-matrix {
+    padding: 8px;
+  }
+  .metric-matrix > span {
+    white-space: normal;
+  }
+  .metric-matrix {
+    grid-template-columns: minmax(42px, auto) repeat(2, minmax(0, 1fr));
+    gap: 3px;
+  }
+  .metric-review button {
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .bar-chart {
+    margin-inline: 10px;
+    gap: 2px;
+  }
+  .bar-slot span {
+    display: none;
+  }
+}

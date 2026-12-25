@@ -1,0 +1,942 @@
+diff --git a/apps/desktop/scripts/dev.ts b/apps/desktop/scripts/dev.ts
+index 8d51830d4a..767e88e345 100644
+--- a/apps/desktop/scripts/dev.ts
++++ b/apps/desktop/scripts/dev.ts
+@@ -17,7 +17,7 @@ import { preparePrimaryRuntime } from './prepare-primary-runtime.ts'
+ const APP_ROOT = resolve(import.meta.dirname, '..')
+ const REPOSITORY_ROOT = resolve(APP_ROOT, '..', '..')
+ const BUILD_ROOT = join(APP_ROOT, '.desktop-build')
+-const DEVELOPMENT_ROOT = join(BUILD_ROOT, 'development')
++const DEVELOPMENT_ROOT = join(BUILD_ROOT, process.env.DSH_PLATFORM_STAGE === 'center' ? 'center' : 'development')
+ 
+ interface PackageManifest {
+   readonly version?: string
+@@ -76,7 +76,6 @@ async function launchElectron(): Promise<void> {
+   }
+   console.log(`desktop development: DSH_HOME=${home}`)
+   console.log(`desktop development: userData=${userData}`)
+-  console.log(`desktop development: inspectors main=${String(mainPort)}, renderer=${String(rendererPort)}, host=${String(hostPort)}`)
+   if (process.platform === 'darwin') {
+     const executable = prepareDevelopmentApp({ electron, appRoot: APP_ROOT, directory: DEVELOPMENT_ROOT, home, userData,
+       mainPort, rendererPort, hostPort, openDevtools: environment.DSH_DESKTOP_OPEN_DEVTOOLS! })
+@@ -135,7 +134,7 @@ async function main(): Promise<void> {
+     release,
+     target: resolveDesktopBuildTarget(),
+   })
+-  await preparePrimaryRuntime()
++  if (!process.env.DSH_DESKTOP_PRIMARY_RUNTIME_DIR) await preparePrimaryRuntime()
+   await launchElectron()
+ }
+ 
+diff --git a/apps/desktop/scripts/development-app.ts b/apps/desktop/scripts/development-app.ts
+index ff09b8b783..735445ac40 100644
+--- a/apps/desktop/scripts/development-app.ts
++++ b/apps/desktop/scripts/development-app.ts
+@@ -2,7 +2,7 @@
+ import { execFileSync } from 'node:child_process'
+ import { createHash } from 'node:crypto'
+ import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+-import { dirname, join } from 'node:path'
++import { dirname, join, resolve } from 'node:path'
+ 
+ /** Workspace and runtime settings captured for Launch Services cold starts. */
+ export interface DevelopmentAppOptions {
+@@ -26,7 +26,7 @@ function quote(value: string): string { return `'${value.replaceAll("'", "'\\''"
+  */
+ export function prepareDevelopmentApp(options: DevelopmentAppOptions): string {
+   const source = dirname(dirname(dirname(options.electron)))
+-  const bundle = join(options.directory, 'Harness Dev.app')
++  const bundle = join(options.directory, 'Platform Desktop.app')
+   const executable = join(bundle, 'Contents', 'MacOS', 'HarnessDev')
+   const stamp = join(bundle, 'Contents', 'Resources', 'dsh-development.json')
+   const launcher = developmentLauncher(options, bundle)
+@@ -36,11 +36,11 @@ export function prepareDevelopmentApp(options: DevelopmentAppOptions): string {
+     execFileSync('/usr/bin/ditto', [source, bundle])
+     const plist = join(bundle, 'Contents', 'Info.plist')
+     const values = {
+-      CFBundleIdentifier: `com.deepseek.harness.dev.${createHash('sha256').update(options.appRoot).digest('hex').slice(0, 12)}`,
+-      CFBundleName: 'Harness Dev',
+-      CFBundleDisplayName: 'Harness Dev',
++      CFBundleIdentifier: `local.platform.desktop.${createHash('sha256').update(options.directory).digest('hex').slice(0, 12)}`,
++      CFBundleName: 'Platform Desktop',
++      CFBundleDisplayName: 'Platform Desktop',
+       CFBundleExecutable: 'HarnessDev',
+-      CFBundleURLTypes: [{ CFBundleURLName: 'DeepSeek Harness', CFBundleURLSchemes: ['dsh'], CFBundleTypeRole: 'Viewer' }],
++      CFBundleURLTypes: [],
+     }
+     for (const [key, value] of Object.entries(values)) {
+       execFileSync('/usr/bin/plutil', ['-replace', key, '-json', JSON.stringify(value), plist])
+@@ -63,19 +63,20 @@ export function developmentLauncher(options: DevelopmentAppOptions, bundle: stri
+   const environment = {
+     DSH_HOME: options.home,
+     DSH_DESKTOP_DEV_APP: '1',
+-    DSH_DESKTOP_HOST_INSPECT_PORT: String(options.hostPort),
++    DSH_PLATFORM_ROOT: resolve(options.appRoot, '../../../..'),
++    DSH_PLATFORM_STAGE: process.env.DSH_PLATFORM_STAGE ?? 'p1',
++    DSH_DESKTOP_PRIMARY_RUNTIME_DIR: process.env.DSH_DESKTOP_PRIMARY_RUNTIME_DIR ?? '',
+     DSH_DESKTOP_OPEN_DEVTOOLS: options.openDevtools,
+     ELECTRON_ENABLE_LOGGING: '1',
+   }
+   const args = [
+     join(bundle, 'Contents', 'MacOS', 'Electron'),
+-    `--inspect=127.0.0.1:${String(options.mainPort)}`,
+-    `--remote-debugging-port=${String(options.rendererPort)}`,
+     `--user-data-dir=${options.userData}`,
+     options.appRoot,
+   ]
+   return [
+     '#!/bin/sh',
++    'unset DSH_DESKTOP_HOST_INSPECT_PORT',
+     ...Object.entries(environment).map(([key, value]) => `export ${key}=${quote(value)}`),
+     `cd ${quote(options.appRoot)}`,
+     `exec ${args.map(quote).join(' ')} "$@"`,
+diff --git a/apps/desktop/src/fatal-recovery.ts b/apps/desktop/src/fatal-recovery.ts
+index 8bfe76ab37..efe6b99755 100644
+--- a/apps/desktop/src/fatal-recovery.ts
++++ b/apps/desktop/src/fatal-recovery.ts
+@@ -76,9 +76,8 @@ export class DesktopFatalRecovery {
+     let message = messages.fatalSummary
+     for (;;) {
+       const addressInUse = /\blisten EADDRINUSE\b/u.test(detail)
+-      const buttons = addressInUse
+-        ? [messages.exitApplication, messages.restartApplication]
+-        : [messages.exitApplication, messages.restartApplication, messages.disableThirdPartyPlugins]
++      // The demo policy lives in the Desktop profile. Never remove it on recovery.
++      const buttons = [messages.exitApplication, messages.restartApplication]
+       const reportButton = this.reportState.kind === 'failed' ? undefined : buttons.length
+       if (reportButton !== undefined) buttons.push(messages.getDiagnosticReport)
+       const { response } = await this.operations.show({
+diff --git a/apps/desktop/src/main.ts b/apps/desktop/src/main.ts
+index ede9ee2cb1..9564d918fe 100644
+--- a/apps/desktop/src/main.ts
++++ b/apps/desktop/src/main.ts
+@@ -13,7 +13,6 @@ import { fileURLToPath } from 'node:url'
+ import {
+   app,
+   BrowserWindow,
+-  clipboard,
+   dialog,
+   ipcMain,
+   Menu,
+@@ -49,15 +48,14 @@ import { DesktopFatalRecovery } from './fatal-recovery.ts'
+ import { pruneCrashReports, RendererConsoleTail, writeCrashReport, type CrashReportSource } from './crash-report.ts'
+ import { OperationJournal } from './operation-journal.ts'
+ import { runOperationReportJob, type OperationReportJobResult } from './operation-report-job.ts'
+-import { openWelcomeWindow } from './welcome-window.ts'
+-import { WELCOME_IPC, needsWelcome, type WelcomeNotice } from './welcome-api.ts'
++import { chooseAccount } from './platform-session.ts'
++import { WorkspaceChannel } from './platform-workspace.ts'
+ import { connectDesktopWelcome, type DesktopWelcomeBackend } from './welcome-backend.ts'
+ import { DesktopUpdateJournal } from './update-journal.ts'
+ import { DesktopUpdatePreparationError } from './update-error.ts'
+ import { DesktopUpdateSchedule, resolveDesktopUpdateScheduleConfig } from './update-schedule.ts'
+ import { desktopUpdateErrorSummary, presentDesktopUpdate } from './update-presentation.ts'
+ import { desktopErrorState } from './startup-error.ts'
+-import { readDesktopLoginShellEnvironment, resolveDesktopLoginShellConfig } from './login-shell-environment.ts'
+ import { DesktopMandatoryUpdatePolicy, resolveDesktopPolicyConfig, type DesktopPolicyState } from './mandatory-update-policy.ts'
+ import { desktopClientMetadata, desktopClientVersion } from './client-metadata.ts'
+ import { DesktopMandatoryUpdateWindow } from './mandatory-update-window.ts'
+@@ -215,7 +213,7 @@ function runtimeResources(): RuntimeResources {
+     ?? (development ? join(app.getAppPath(), 'node_modules', 'pnpm', 'bin', 'pnpm.mjs')
+       : join(process.resourcesPath, 'runtime', 'primary-runtime', 'dependencies', 'pnpm', 'bin', 'pnpm.mjs'))
+   const dsh = (development ? process.env.DSH_DESKTOP_DSH_DIR : undefined)
+-    ?? (development ? join(app.getAppPath(), '.desktop-build', 'development', 'project') : join(app.getAppPath(), 'dsh'))
++    ?? (development ? join(app.getAppPath(), '.desktop-build', process.env.DSH_PLATFORM_STAGE === 'center' ? 'center' : 'development', 'project') : join(app.getAppPath(), 'dsh'))
+   const nativeRoot = development ? app.getAppPath() : join(process.resourcesPath, 'app.asar.unpacked')
+   const frameReceiverPath = join(nativeRoot, 'lib', 'native', `${process.platform}-${process.arch}`, 'frame-forwarding.node')
+   return { node, nodeBin, pnpm, dsh, frameReceiverPath }
+@@ -300,6 +298,8 @@ function createWindow(preload: string, show = false, primary = false): BrowserWi
+       webSecurity: true,
+       webviewTag: primary,
+       devTools: true,
++      additionalArguments: process.env.DSH_PLATFORM_STAGE === 'center' ? ['--platform-center']
++        : process.env.DSH_PLATFORM_STAGE === 'p0' ? ['--platform-p0'] : [],
+     },
+   })
+   window.webContents.setWindowOpenHandler(({ url }) => {
+@@ -386,6 +386,21 @@ function createWindow(preload: string, show = false, primary = false): BrowserWi
+ }
+ 
+ async function main(): Promise<void> {
++  const { account: identity, key, loginWindow, center, expiresAt: expires } = await chooseAccount()
++  const workspaces = new WorkspaceChannel()
++  const enableAip = !center && process.env.DSH_PLATFORM_STAGE !== 'p0'
++  let signedIn = true
++  const demoExpired = (): boolean => !center && Date.now() >= expires
++  const signOut = (logout = true): void => {
++    if (!signedIn || shuttingDown) return
++    signedIn = false
++    workspaces.close()
++    mainWindow?.hide()
++    void center?.close(logout)
++    app.relaunch()
++    quitWithoutConfirmation()
++  }
++  powerMonitor.on('resume', () => { center?.wake() })
+   const desktopSettings = await readDesktopSettings(app.getPath('userData'))
+   void pruneCrashReports(app.getPath('logs'))
+   const journalDirectory = process.env.DSH_DESKTOP_UPDATE_JOURNAL_DIR
+@@ -398,23 +413,17 @@ async function main(): Promise<void> {
+     : join(process.resourcesPath, 'runtime', 'primary-runtime')
+   const activeProject = paths.profile
+   const manager = new DesktopProjectManager(paths, resources)
+-  // Dock and Finder launches inherit only launchd's environment; every Host shares one login-shell read.
+-  const loginShellRead = new AbortController()
+-  // The probe runs in its own process group, which outlives Desktop unless the read is aborted.
+-  app.on('will-quit', () => { loginShellRead.abort() })
+-  const loginShell = readDesktopLoginShellEnvironment(process.env, resolveDesktopLoginShellConfig(process.env), {
+-    signal: loginShellRead.signal,
+-  }).then((result) => {
+-    for (const failure of result.failures) console.warn(`desktop login shell: ${failure.shell} failed (${failure.reason})`)
+-    return result.environment
+-  })
+-  let hostEnvironment: NodeJS.ProcessEnv = process.env
+-  const prepareHostEnvironment = async (): Promise<void> => { hostEnvironment = await loginShell }
++  const hostEnvironment: NodeJS.ProcessEnv = { ...process.env, DSH_PLATFORM_USER: key }
++  if (center) {
++    // Only Electron needs the macOS login keychain. Keep the Host and tools in their existing home.
++    const user = join(app.getPath('userData'), '..', 'user-center')
++    hostEnvironment.HOME = user
++    hostEnvironment.ZDOTDIR = user
++  }
+   let quitting = false
+   let startup: Promise<void> | undefined
+   let workspaceRecovery: Promise<void> | undefined
+   let mainWindow: BrowserWindow | undefined
+-  let welcomeWindow: BrowserWindow | undefined
+   const installFileDrag = (): (() => Promise<void>) => installDesktopFileDrag(
+     event => assertProductSender(event),
+     (address, signal) => {
+@@ -435,8 +444,7 @@ async function main(): Promise<void> {
+     if (failure?.status === 'rejected') throw failure.reason
+   }
+   let enteredWorkspace = false
+-  // NSIS passes --updated when it launches the application after installation.
+-  let raiseAfterUpdate = process.platform === 'win32' && process.argv.includes('--updated')
++  loginWindow.on('close', () => { if (!enteredWorkspace && !shuttingDown) quitWithoutConfirmation() })
+   let shellInstallerOwnsQuit = false
+   let requireCleanStop = false
+   let updateStoppedHost = false
+@@ -462,7 +470,7 @@ async function main(): Promise<void> {
+   const isQuitting = (): boolean => quitting
+   const currentMainWindow = (): BrowserWindow | undefined => mainWindow
+   const ordinaryDialogs = new Set<AbortController>()
+-  const currentDialogWindow = (): BrowserWindow | undefined => welcomeWindow ?? mainWindow
++  const currentDialogWindow = (): BrowserWindow | undefined => mainWindow
+   const updateOverlays = new DesktopUpdateOverlays()
+   const updateDialog = new DesktopUpdateDialog(fileURLToPath(new URL('./preload-update-dialog.cjs', import.meta.url)), () => locale, updateOverlays)
+   const isMandatory = (): boolean => mandatoryPolicy?.state.blocking === true
+@@ -498,6 +506,8 @@ async function main(): Promise<void> {
+   let hostCookie: string | undefined
+   const browserGuests = new DesktopBrowserGuests(() => hostUrl)
+   let injections: readonly unknown[] = []
++  let stopAccount: (() => void) | undefined
++  let openedAttempt: string | undefined
+   let welcomeBackend: DesktopWelcomeBackend | undefined
+   let reportedLaunch = false
+   let analyticsEnabled = false
+@@ -507,11 +517,6 @@ async function main(): Promise<void> {
+       if (analyticsEnabled) await welcomeBackend?.report(event)
+     } catch (_error) { /* Analytics cannot interrupt native actions. */ }
+   }
+-  let stopAccount: (() => void) | undefined
+-  let openedAttempt: string | undefined
+-  let returnedAttempt: string | undefined
+-  let pendingWelcomeNotice: WelcomeNotice | undefined
+-  let previousAccountStatus: string | undefined
+   const assertProductSender = (event: IpcMainInvokeEvent): BrowserWindow => {
+     assertDesktopSender(event, ['app'])
+     if (mainWindow === undefined || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents
+@@ -520,6 +525,35 @@ async function main(): Promise<void> {
+     }
+     return mainWindow
+   }
++  const requireIdentity = (event: IpcMainInvokeEvent): void => {
++    assertProductSender(event)
++    if (!signedIn || demoExpired()) {
++      signOut()
++      throw new Error('平台会话已过期')
++    }
++  }
++  ipcMain.handle('platform:account', event => { requireIdentity(event); return identity })
++  ipcMain.handle('platform:logout', event => { requireIdentity(event); signOut() })
++  if (center) {
++    center.watch(info => {
++      if (signedIn && mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('platform:model-changed', info)
++    }, signOut)
++    ipcMain.handle('platform:model', event => { requireIdentity(event); return center.model() })
++    ipcMain.handle('platform:save-key', (event, input: unknown, version: unknown) => {
++      requireIdentity(event)
++      return center.saveKey(input, version)
++    })
++    ipcMain.handle('platform:clear-key', (event, version: unknown) => { requireIdentity(event); return center.clearKey(version) })
++    ipcMain.handle('platform:accept-model', (event, version: unknown) => { requireIdentity(event); return center.acceptModel(version) })
++  }
++  ipcMain.handle('platform:workspace', async (event, sessionId: unknown, request: unknown) => {
++    requireIdentity(event)
++    if (!enableAip) throw new Error('P0 仅支持独立预览')
++    const result = await workspaces.request(sessionId, request)
++    requireIdentity(event)
++    return result
++  })
++  if (!center) setTimeout(signOut, expires - Date.now()).unref()
+   const textures = createDesktopSharedTextures(app.getAppPath(), () => mainWindow)
+   app.on('child-process-gone', (_event, details) => {
+     // A new GPU process can composite on another adapter.
+@@ -552,7 +586,7 @@ async function main(): Promise<void> {
+       primaryRuntime,
+       packageManager: resources,
+       frameReceiverPath: resources.frameReceiverPath,
+-      channels: [textures.channel],
++      channels: center ? [textures.channel, center.channel] : enableAip ? [textures.channel, workspaces] : [textures.channel],
+       onFailure(error) {
+         void textures.dispose().catch((closeError: unknown) => { console.error('Shared texture cleanup failed', closeError) })
+         onFailure(error)
+@@ -578,50 +612,22 @@ async function main(): Promise<void> {
+         welcomeBackend = connectDesktopWelcome(ready.url, cookie)
+         analyticsEnabled = await welcomeBackend.analyticsEnabled().catch(() => false)
+         if (!reportedLaunch) { reportedLaunch = true; void track('desktop_app_launch', {}) }
++        // DSH's optional provider sign-in belongs to the native Models and
++        // Account pages. It must not replace or end the desktop IAM session.
+         stopAccount?.()
+-        const accountBackend = welcomeBackend.account
+-        stopAccount = accountBackend.watch((state) => {
++        if (center) stopAccount = welcomeBackend.account.watch((state) => {
+           if (quitting) return
+-          if (welcomeWindow !== undefined && !welcomeWindow.isDestroyed()) welcomeWindow.webContents.send(WELCOME_IPC.state, state)
+           const attempt = state.attempt
+           if (attempt?.phase === 'waiting-browser' && attempt.authorizeUrl !== undefined && openedAttempt !== attempt.id) {
+             openedAttempt = attempt.id
+             void shell.openExternal(platformLoginUrl(attempt.authorizeUrl)).catch(() => undefined)
+           }
+-          if ((attempt?.phase === 'failed' || attempt?.phase === 'expired') && returnedAttempt !== attempt.id) {
+-            returnedAttempt = attempt.id
++          if (attempt?.id === openedAttempt && (attempt?.phase === 'succeeded' || attempt?.phase === 'failed'
++            || attempt?.phase === 'expired')) {
++            openedAttempt = undefined
+             focusPrimaryWindow()
+           }
+-          if (state.status === 'credential-stored' && attempt?.phase === 'succeeded' && welcomeWindow !== undefined) void enterWorkspace({ activate: false }).catch(() => undefined)
+-          if (previousAccountStatus === 'credential-stored' && state.status === 'signed-out') {
+-            void readWelcomeState().then(async (value) => {
+-              if (needsWelcome(value) && !quitting) {
+-                if (enteredWorkspace) {
+-                  enteredWorkspace = false
+-                  refreshApplicationMenu()
+-                }
+-                await showWelcome()
+-                if (welcomeWindow !== undefined && !welcomeWindow.isDestroyed()) welcomeWindow.webContents.send(WELCOME_IPC.state, state)
+-              }
+-              return undefined
+-            }).catch(() => undefined)
+-          }
+-          previousAccountStatus = state.status
+-        }, () => {
+-          // The stream reconnects; a transport failure does not change account state.
+-        }, () => {
+-          void readWelcomeState().then(async (value) => {
+-            if (!needsWelcome(value) || quitting) return
+-            pendingWelcomeNotice = 'session-expired'
+-            if (enteredWorkspace) {
+-              enteredWorkspace = false
+-              refreshApplicationMenu()
+-            }
+-            await showWelcome()
+-            const state = await accountBackend.state()
+-            if (welcomeWindow !== undefined && !welcomeWindow.isDestroyed()) welcomeWindow.webContents.send(WELCOME_IPC.state, state)
+-          }).catch(() => undefined)
+-        }, (enabled) => { analyticsEnabled = enabled })
++        }, () => {}, () => {})
+       },
+       stop: async () => {
+         analyticsEnabled = false
+@@ -679,7 +685,7 @@ async function main(): Promise<void> {
+       updateStoppedHost = false
+       if (restoreHost) {
+         // Only confirmed process exit permits replacement before another installation confirmation.
+-        const hostReady = backend.start(prepareHostEnvironment)
++        const hostReady = backend.start(async () => {})
+         startup = hostReady
+         const recovery = hostReady.then(async () => {
+           if (quitting) return
+@@ -699,10 +705,6 @@ async function main(): Promise<void> {
+     return state
+   }
+ 
+-  const readWelcomeState = async () => {
+-    if (backend.host === undefined || welcomeBackend === undefined) throw new Error('desktop welcome: backend unavailable')
+-    return welcomeBackend.read()
+-  }
+   stopForRecovery = async () => {
+     const reports = stopOperationReports()
+     try { await backend.close() }
+@@ -713,7 +715,7 @@ async function main(): Promise<void> {
+     startup ??= (async () => {
+       await navigateMain(applicationUrl)
+       await backend.start(async () => {
+-        await Promise.all([manager.applyRelease(), prepareHostEnvironment()])
++        await manager.applyRelease()
+       })
+       if (backend.host !== undefined) await openInitialWindow()
+       if (backend.host !== undefined) updateJournal?.action('workspace-ready')
+@@ -1015,7 +1017,7 @@ async function main(): Promise<void> {
+   })
+   ipcMain.handle(DESKTOP_IPC.onboardingApiKey, async (event) => {
+     assertProductSender(event)
+-    return (await readWelcomeState()).hasApiKey
++    return center && welcomeBackend ? (await welcomeBackend.read()).hasApiKey : false
+   })
+   const fromProductDocument = (event: IpcMainEvent): boolean => {
+     const window = mainWindow
+@@ -1232,7 +1234,7 @@ async function main(): Promise<void> {
+ 
+   const automaticCheck = (): void => {
+     if (!quitting) void mandatoryPolicy?.check('foreground-or-resume').catch((error: unknown) => { console.error(error) })
+-    if (!quitting) void updateSchedule.check().catch((error: unknown) => { console.error(error) })
++    if (signedIn && demoExpired()) signOut()
+   }
+   powerMonitor.on('resume', automaticCheck)
+   app.on('will-quit', () => {
+@@ -1244,8 +1246,8 @@ async function main(): Promise<void> {
+   const applicationIconPath = development ? join(app.getAppPath(), 'resources', 'icon-windows.png')
+     : join(process.resourcesPath, 'icon.png')
+   app.setAboutPanelOptions({
+-    applicationName: 'DeepSeek Harness',
+-    applicationVersion: app.getVersion(),
++    applicationName: 'Platform Desktop',
++    applicationVersion: '0.1.0 · DSH ' + app.getVersion(),
+     // The release has no separate build number; omit Electron's bundle version.
+     version: '',
+     copyright: '',
+@@ -1466,114 +1468,32 @@ async function main(): Promise<void> {
+     })
+     return window
+   }
+-  const enterWorkspace = async ({ activate = true }: { activate?: boolean } = {}): Promise<void> => {
+-    if (quitting) return
++  const openInitialWindow = async (): Promise<void> => {
++    if (!signedIn || quitting || recovery.active || backend.state.phase !== 'ready') return
++    if (center && welcomeBackend) {
++      const state = await welcomeBackend.read().catch(() => undefined)
++      if (!signedIn || isQuitting() || recovery.active) return
++      if (state) {
++        nativeTheme.themeSource = state.themePreference
++        locale = resolveDesktopStartupLocale(state.localePreference, systemLanguages)
++        writeDesktopLocaleCache(app.getPath('userData'), locale.id)
++        windowsLanguage = locale.id
++      }
++    }
+     const window = mainWindow ?? createMainWindow()
+     await navigateMain(applicationUrl)
+-    if (isQuitting() || recovery.active || window.isDestroyed()) return
+-    if (process.platform === 'win32') window.setBackgroundColor(chromeFallbackFill())
+-    if (activate) window.show()
+-    else window.showInactive()
+-    const wasInWorkspace = enteredWorkspace
++    if (!signedIn || isQuitting() || recovery.active || window.isDestroyed()) return
+     enteredWorkspace = true
+-    if (!wasInWorkspace) refreshApplicationMenu()
+-    if (welcomeWindow !== undefined) {
+-      welcomeWindow.close()
+-      window.webContents.send(DESKTOP_IPC.enterWorkspace)
+-    }
+-    welcomeWindow = undefined
+-    if (raiseAfterUpdate) {
+-      raiseAfterUpdate = false
+-      window.moveTop()
+-      window.focus()
+-    }
+-    if (activate && development && process.env.DSH_DESKTOP_OPEN_DEVTOOLS !== '0') {
+-      window.webContents.openDevTools({ mode: 'detach' })
+-    }
+-  }
+-  let openingWelcome: Promise<void> | undefined
+-  const showWelcome = (): Promise<void> => {
+-    if (quitting) return Promise.resolve()
+-    if (welcomeWindow !== undefined && !welcomeWindow.isDestroyed()) {
+-      if (!welcomeWindow.isVisible()) void track('auth_page_view', {})
+-      welcomeWindow.show()
+-      welcomeWindow.focus()
+-      return Promise.resolve()
+-    }
+-    openingWelcome ??= (async () => {
+-      welcomeWindow = await openWelcomeWindow(locale, {
+-        analytics: track,
+-        analyticsEnabled: () => Promise.resolve(analyticsEnabled),
+-        takeNotice: () => {
+-          const notice = pendingWelcomeNotice
+-          pendingWelcomeNotice = undefined
+-          return Promise.resolve(notice)
+-        },
+-        startSignIn: async () => {
+-          if (welcomeBackend === undefined) throw new Error('desktop welcome: backend unavailable')
+-          return welcomeBackend.account.start(desktopClientMetadata(locale.id))
+-        },
+-        cancelSignIn: async (id) => {
+-          if (welcomeBackend === undefined) throw new Error('desktop welcome: backend unavailable')
+-          return welcomeBackend.account.cancel(id)
+-        },
+-        copySignInLink: async (id) => {
+-          const state = await welcomeBackend?.account.state()
+-          if (state?.attempt?.id !== id || state.attempt.phase !== 'waiting-browser' || state.attempt.authorizeUrl === undefined) {
+-            throw new Error('desktop welcome: login link is unavailable')
+-          }
+-          await clipboard.writeText(platformLoginUrl(state.attempt.authorizeUrl))
+-        },
+-        saveApiKey: async (apiKey) => {
+-          if (backend.host === undefined || welcomeBackend === undefined) return { ok: false }
+-          const saved = await welcomeBackend.save(apiKey)
+-          if (!saved.ok) return saved
+-          await enterWorkspace()
+-          return { ok: true }
+-        },
+-        skip: enterWorkspace,
+-      })
+-      const window = welcomeWindow
+-      window.once('closed', () => {
+-        void welcomeBackend?.account.state().then((state) => {
+-          if (state.attempt !== null && !enteredWorkspace) return welcomeBackend?.account.cancel(state.attempt.id)
+-          return undefined
+-        }).catch(() => undefined)
+-      })
+-      window.once('closed', () => {
+-        if (welcomeWindow === window) welcomeWindow = undefined
+-        if (enteredWorkspace || recovery.active) return
+-        // Nothing runs before the workspace opens. macOS keeps the Dock convention and drops the
+-        // unused main window so the next activation rebuilds the welcome; elsewhere the close quits.
+-        if (process.platform === 'darwin') mainWindow?.destroy()
+-        else app.quit()
+-      })
+-      if (isQuitting() || recovery.active || enteredWorkspace) window.close()
+-      else mainWindow?.hide()
+-    })().finally(() => { openingWelcome = undefined })
+-    return openingWelcome
+-  }
+-  const openInitialWindow = async (): Promise<void> => {
+-    if (quitting || recovery.active) return
+-    const state = await readWelcomeState()
+-    if (isQuitting() || backend.state.phase !== 'ready') return
+-    nativeTheme.themeSource = state.themePreference
+-    locale = resolveDesktopStartupLocale(state.localePreference, systemLanguages)
+-    writeDesktopLocaleCache(app.getPath('userData'), locale.id)
+-    windowsLanguage = locale.id
+     refreshApplicationMenu()
+-    if (!enteredWorkspace && needsWelcome({ loggedIn: state.loggedIn, hasApiKey: state.hasApiKey })) {
+-      // A later login must retain its own activation policy instead of replaying startup focus.
+-      raiseAfterUpdate = false
+-      await showWelcome()
+-    } else {
+-      await enterWorkspace()
+-    }
++    window.show()
++    if (!loginWindow.isDestroyed()) loginWindow.destroy()
++    window.focus()
+   }
+   focusPrimaryWindow = () => {
+-    if (quitting) return
++    if (!signedIn || quitting) return
++    if (demoExpired()) { signOut(); return }
+     if (isMandatory()) { mandatoryUI?.focus(); return }
+-    const window = welcomeWindow ?? mainWindow
++    const window = mainWindow
+     if (window === undefined || window.isDestroyed()) {
+       try { createMainWindow() } catch (error) { reportFatal(error, 'main'); return }
+       void (backend.state.phase === 'ready' ? openInitialWindow() : navigateMain(applicationUrl)).catch((error: unknown) => { reportFatal(error, 'main') })
+@@ -1586,7 +1506,6 @@ async function main(): Promise<void> {
+     window.focus()
+   }
+ 
+-  if (app.isPackaged || process.env.DSH_DESKTOP_DEV_APP === '1') app.setAsDefaultProtocolClient('dsh')
+   app.on('open-url', (event, url) => {
+     event.preventDefault()
+     if (url === 'dsh://open' || url === 'dsh://open/') focusPrimaryWindow()
+@@ -1606,13 +1525,13 @@ async function main(): Promise<void> {
+     quitConfirmation.dispose()
+     backgroundNotice?.dispose()
+     tray?.dispose()
+-    stopAccount?.()
+-    if (welcomeWindow !== undefined && !welcomeWindow.isDestroyed()) welcomeWindow.hide()
++    signedIn = false
++    workspaces.close()
+     if (mainWindow !== undefined && !mainWindow.isDestroyed()) mainWindow.hide()
+     updateSchedule.dispose()
+     updateDialog.dispose()
+     mandatoryUI?.dispose()
+-    void Promise.all([stopOperationReports(), Promise.resolve(mandatoryPolicy?.dispose()).then(() => policyAuth?.dispose()),
++    void Promise.all([center?.close(false) ?? Promise.resolve(), stopOperationReports(), Promise.resolve(mandatoryPolicy?.dispose()).then(() => policyAuth?.dispose()),
+       backend.close().then(async () => { await operationJournal?.drain(500) }, async (error: unknown) => {
+         await operationJournal?.drain(500)
+         throw error
+@@ -1641,8 +1560,6 @@ async function main(): Promise<void> {
+     void quitConfirmation.confirm().then((approved) => {
+       if (quitting || shellInstallerOwnsQuit) return
+       if (approved) { finishQuit(); return }
+-      // A quit that started from closing the welcome window destroyed it; a cancelled quit needs it back.
+-      if (!enteredWorkspace && !recovery.active) void showWelcome().catch((error: unknown) => { reportFatal(error, 'main') })
+     }).catch((error: unknown) => { console.error(error); if (!quitting && !shellInstallerOwnsQuit) finishQuit() })
+   })
+ 
+diff --git a/apps/desktop/src/platform-session.ts b/apps/desktop/src/platform-session.ts
+new file mode 100644
+index 0000000000..823d3833fb
+--- /dev/null
++++ b/apps/desktop/src/platform-session.ts
+@@ -0,0 +1,172 @@
++/** Platform Desktop sign-in. Only Electron Main owns the configuration center session. */
++import { app, BrowserWindow, dialog, ipcMain, Menu, safeStorage, session, shell, type IpcMainInvokeEvent } from 'electron'
++import { join } from 'node:path'
++import { pathToFileURL } from 'node:url'
++import { readFile, writeFile } from 'node:fs/promises'
++import type { DesktopHostChannel } from './host-process.ts'
++
++const accounts = [
++  { userId: 'engineer', name: '研发工程师', department: '视觉研发部', source: 'local', siteId: 'demo-site' },
++  { userId: 'guest', name: '访客', department: '合作团队', source: 'federated', siteId: 'demo-site' },
++]
++type Account = typeof accounts[number] & { siteName?: string; centerUrl?: string }
++interface CenterModel {
++  channel: DesktopHostChannel
++  readonly defaultModel?: string
++  watch(change: (info: unknown) => void, expired: (logout: boolean) => void): void
++  wake(): void
++  model(): Promise<unknown>
++  saveKey(key: unknown, version: unknown): Promise<unknown>
++  clearKey(version: unknown): Promise<unknown>
++  acceptModel(version: unknown): Promise<unknown>
++  close(logout?: boolean): Promise<void>
++}
++interface Identity {
++  account: Account
++  key: string
++  expiresAt: number
++  center?: CenterModel
++}
++interface Grant extends Identity {
++  site: { url: string; name: string }
++  persistenceUnavailable?: boolean
++  end(logout: boolean): Promise<void>
++}
++type LoginOptions = { remember?: boolean; switchAccount?: boolean }
++interface DeviceLogin {
++  info(): Promise<{ url: string; remember: boolean; notice: string }>
++  restore(): Promise<Grant | undefined>
++  signIn(input: string, open: (url: string) => Promise<void>, signal: AbortSignal, options?: LoginOptions): Promise<Grant>
++}
++interface CenterApi {
++  readSite(url: string): Promise<unknown>
++  connectModel(grant: unknown, home: string, confirm: (target: { baseUrl: string; modelId: string }) => Promise<boolean>): Promise<CenterModel>
++}
++
++/** No Host, previous document or profile is mounted before the identity has been verified. */
++export async function chooseAccount(): Promise<Identity & { loginWindow: BrowserWindow }> {
++  const root = process.env.DSH_PLATFORM_ROOT
++  const real = process.env.DSH_PLATFORM_STAGE === 'center'
++  const data = app.getPath('userData')
++  if (!root || data !== join(root, '.platform', real ? 'electron-center' : 'electron')) {
++    throw new Error('请使用 Platform Desktop 的启动命令。')
++  }
++  const entry = join(root, 'desktop', 'login.html')
++  const moduleUrl = (path: string): string => pathToFileURL(join(root, path)).href
++  const client = real ? await import(moduleUrl('desktop/center-client.mjs')) as CenterApi : undefined
++  app.setName('Platform Desktop')
++  const devices = real ? (await import(moduleUrl('desktop/device-session.mjs')) as {
++    createDeviceLogin(directory: string, storage: typeof safeStorage): DeviceLogin
++  }).createDeviceLogin(data, safeStorage) : undefined
++  Menu.setApplicationMenu(Menu.buildFromTemplate([
++    { label: 'Platform Desktop', submenu: [{ label: '退出 Platform Desktop', role: 'quit' }] },
++  ]))
++  const screen = new BrowserWindow({
++    title: 'Platform Desktop', width: 890, height: 568, minWidth: 760, minHeight: 530,
++    backgroundColor: '#f9fafc', titleBarStyle: 'hiddenInset', show: false,
++    webPreferences: {
++      preload: join(root, 'desktop', 'login.cjs'), contextIsolation: true,
++      nodeIntegration: false, sandbox: true, devTools: false, partition: 'platform-login',
++    },
++  })
++  screen.webContents.on('preload-error', (_event, _file, error) => { console.error('Platform login preload', error) })
++  screen.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
++  screen.webContents.on('will-navigate', e => { e.preventDefault() })
++  let accepted = false
++  let attempt: AbortController | undefined
++  const verify = (event: IpcMainInvokeEvent): void => {
++    if (accepted || screen.isDestroyed() || event.sender !== screen.webContents || !event.senderFrame ||
++      event.senderFrame !== screen.webContents.mainFrame || event.senderFrame.url !== pathToFileURL(entry).href) {
++      throw new Error('登录请求无效')
++    }
++  }
++  screen.on('closed', () => {
++    attempt?.abort()
++    for (const name of ['login-info', 'site', 'login', 'cancel-login']) ipcMain.removeHandler('platform:' + name)
++    if (!accepted) app.quit()
++  })
++  ipcMain.handle('platform:login-info', async event => {
++    verify(event)
++    return { demo: !devices, ...(devices ? await devices.info() : { url: '' }) }
++  })
++  ipcMain.handle('platform:site', (event, url: string) => { verify(event); return client?.readSite(url) })
++  ipcMain.handle('platform:cancel-login', event => { verify(event); attempt?.abort() })
++  const enter = async (grant: Grant, signal: AbortSignal, manual: boolean): Promise<Identity> => {
++    let center: CenterModel | undefined
++    try {
++      signal.throwIfAborted()
++      if (!client) throw new Error('未连接配置中心')
++      if (manual) {
++        if (screen.isMinimized()) screen.restore()
++        app.focus({ steal: true })
++        screen.show()
++        screen.focus()
++      }
++      if (grant.persistenceUnavailable) {
++        await dialog.showMessageBox({
++          type: 'info', message: '本次登录未能保存在设备上',
++          detail: '仍可继续使用，下次打开应用时需要重新登录。', buttons: ['继续'],
++        })
++      }
++      const home = join(root, '.platform', 'profiles', grant.key)
++      const profiles = await import(moduleUrl('scripts/platform-profile.mjs')) as {
++        prepareProfile(path: string, options: { real: boolean; defaultModel: string | undefined }): Promise<string>
++      }
++      center = await client.connectModel(grant, home, async ({ baseUrl, modelId }) => {
++        const answer = await dialog.showMessageBox({
++          type: 'question', message: '此聊天上次使用了其他模型',
++          detail: `继续将把相关历史发送至 ${modelId}（${baseUrl}）。也可以取消并新建聊天。`,
++          buttons: ['取消', '继续发送'], cancelId: 0, defaultId: 0,
++        })
++        return answer.response === 1
++      })
++      signal.throwIfAborted()
++      await profiles.prepareProfile(home, { real: true, defaultModel: center.defaultModel })
++      signal.throwIfAborted()
++      const account = { ...grant.account, siteName: grant.site.name, centerUrl: grant.site.url }
++      accepted = true
++      return { account, center, expiresAt: grant.expiresAt, key: grant.key }
++    } catch (error) {
++      if (center) await center.close(manual)
++      else await grant.end(manual)
++      throw error
++    }
++  }
++  const restored = await devices?.restore()
++  let identity = restored ? await enter(restored, new AbortController().signal, false).catch(() => undefined) : undefined
++  if (!identity) {
++    const selection = new Promise<Identity>(resolve => {
++      ipcMain.handle('platform:login', async (event, input: string, options?: LoginOptions) => {
++        verify(event)
++        if (attempt) throw new Error('登录正在进行')
++        const active = new AbortController()
++        attempt = active
++        try {
++          if (!devices) {
++            const account = accounts.find(row => row.userId === input)
++            if (!account) throw new Error('演示账号无效')
++            accepted = true
++            resolve({ account, key: account.userId, expiresAt: Date.now() + 8 * 60 * 60 * 1000 })
++            return
++          }
++          const grant = await devices.signIn(input, url => shell.openExternal(url), active.signal, options)
++          resolve(await enter(grant, active.signal, true))
++        } catch {
++          throw new Error('登录未完成，请重试')
++        } finally { attempt = undefined }
++      })
++    })
++    await screen.loadFile(entry)
++    screen.show()
++    screen.focus()
++    console.info('Platform Desktop: login ready', real ? 'IAM' : 'demo')
++    identity = await selection
++  }
++  process.env.DSH_HOME = join(root, '.platform', 'profiles', identity.key)
++  const marker = join(data, 'platform-user')
++  if (await readFile(marker, 'utf8').catch(() => '') !== identity.key) {
++    await session.defaultSession.clearStorageData()
++    await writeFile(marker, identity.key, { mode: 0o600 })
++  }
++  return { ...identity, loginWindow: screen }
++}
+diff --git a/apps/desktop/src/platform-workspace.ts b/apps/desktop/src/platform-workspace.ts
+new file mode 100644
+index 0000000000..70a0289835
+--- /dev/null
++++ b/apps/desktop/src/platform-workspace.ts
+@@ -0,0 +1,53 @@
++import type { DesktopHostChannel, DesktopHostChild } from './host-process.ts'
++
++/** Forward only the session identity and a structured workbench action to the private child. */
++export class WorkspaceChannel implements DesktopHostChannel {
++  private child?: DesktopHostChild
++  private serial = 0
++  private readonly pending = new Map<number, (value: unknown) => void>()
++  private closed = false
++
++  attach(child: DesktopHostChild): (message: unknown) => boolean {
++    this.clear()
++    this.child = child
++    return message => {
++      if (!message || typeof message !== 'object' || !('type' in message) || message.type !== 'platform:result') return false
++      if (this.child === child && 'serial' in message && typeof message.serial === 'number' && 'result' in message) {
++        this.pending.get(message.serial)?.(message.result)
++      }
++      return true
++    }
++  }
++
++  request(sessionId: unknown, request: unknown): Promise<unknown> {
++    const child = this.child
++    if (this.closed || !child?.connected || typeof sessionId !== 'string' || !sessionId
++      || !request || typeof request !== 'object') throw new Error('当前工作区不可用')
++    const serial = ++this.serial
++    return new Promise((resolve, reject) => {
++      const done = (value: unknown): void => {
++        clearTimeout(timer)
++        this.pending.delete(serial)
++        resolve(value)
++      }
++      const timer = setTimeout(() => {
++        this.pending.delete(serial)
++        reject(new Error('工作区访问超时，请重试'))
++      }, 15000)
++      this.pending.set(serial, done)
++      child.send({ type: 'platform:request', serial, sessionId, request }, error => {
++        if (error) done({ ok: false, code: 'UNAVAILABLE', message: '工作区连接已断开' })
++      })
++    })
++  }
++
++  close(): void {
++    this.closed = true
++    this.clear()
++    if (this.child?.connected) this.child.send({ type: 'platform:logout' }, () => {})
++  }
++
++  private clear(): void {
++    for (const done of this.pending.values()) done({ ok: false, code: 'STALE', message: '工作区已切换' })
++  }
++}
+diff --git a/apps/desktop/src/preload-app.ts b/apps/desktop/src/preload-app.ts
+index 89f2b18c16..051cf93404 100644
+--- a/apps/desktop/src/preload-app.ts
++++ b/apps/desktop/src/preload-app.ts
+@@ -94,6 +94,22 @@ if (location.protocol === `${SCHEME}:` && location.hostname === 'app') {
+   navigation.addEventListener('navigate', (event) => {
+     if (new URL(event.destination.url).protocol === 'about:') event.preventDefault()
+   })
++  if (process.isMainFrame) contextBridge.exposeInMainWorld('platformDesktop', {
++    account: () => ipcRenderer.invoke('platform:account'),
++    logout: () => ipcRenderer.invoke('platform:logout'),
++    real: process.argv.includes('--platform-center'),
++    model: () => ipcRenderer.invoke('platform:model'),
++    saveKey: (key: string, version: string) => ipcRenderer.invoke('platform:save-key', key, version),
++    clearKey: (version: string) => ipcRenderer.invoke('platform:clear-key', version),
++    acceptModel: (version: string) => ipcRenderer.invoke('platform:accept-model', version),
++    onModelChange: (notify: (info: unknown) => void) => {
++      const listener = (_event: unknown, info: unknown): void => { notify(info) }
++      ipcRenderer.on('platform:model-changed', listener)
++      return () => { ipcRenderer.removeListener('platform:model-changed', listener) }
++    },
++    workspace: process.argv.includes('--platform-center') || process.argv.includes('--platform-p0') ? undefined
++      : (sessionId: string, request: unknown) => ipcRenderer.invoke('platform:workspace', sessionId, request),
++  })
+   contextBridge.exposeInMainWorld('dshOnboarding', {
+     hasApiKey: () => ipcRenderer.invoke(DESKTOP_IPC.onboardingApiKey) as Promise<boolean>,
+     setActive: (active: boolean) => { ipcRenderer.send(DESKTOP_IPC.onboardingActive, active) },
+diff --git a/packages/api/settings-controller/src/index.ts b/packages/api/settings-controller/src/index.ts
+index 506c1086c0..9a895a376b 100644
+--- a/packages/api/settings-controller/src/index.ts
++++ b/packages/api/settings-controller/src/index.ts
+@@ -26,6 +26,9 @@ export { ModelController } from './models.ts'
+ export type * from './types.ts'
+ 
+ const settingsNamespaceRequestSchema = z.object({ ns: z.string().min(1) })
++// Desktop shortcuts use Electron's own preferences. Other form writes stay
++// limited to the native display and interaction controls in this profile.
++const desktopPreferences = new Set(['ui-theme', 'ui-chat', 'ui-conversation', 'ui-sidebar-documentpreview'])
+ 
+ /** Read abort state afresh after an awaited provider or opener call. */
+ function isAborted(signal: AbortSignal): boolean {
+@@ -76,6 +79,7 @@ declare module '@deepseek-ai/cordis' {
+  */
+ export class SettingsController extends TypertRemoteService {
+   private readonly openTextFile: (path: string, signal: AbortSignal) => Promise<void>
++  private readonly demo: boolean
+ 
+   /**
+    * Register the settings namespace and mount the credentials and models
+@@ -88,7 +92,9 @@ export class SettingsController extends TypertRemoteService {
+   constructor(ctx: Context, internals: SettingsControllerInternals = {}) {
+     super(ctx, 'settingsController', { namespace: 'settings' })
+     this.openTextFile = internals.openTextFile ?? openNativeTextFile
+-    ctx.plugin(CredentialsController)
++    this.demo = ctx.get('profileContext')?.name === 'desktop'
++      && (process.env.DSH_PLATFORM_USER === 'engineer' || process.env.DSH_PLATFORM_USER === 'guest')
++    if (!this.demo) ctx.plugin(CredentialsController)
+     ctx.plugin(ModelController)
+   }
+ 
+@@ -103,7 +109,7 @@ export class SettingsController extends TypertRemoteService {
+     const settings = this.provider()
+     return {
+       writable: settings.writable,
+-      hasDocument: true,
++      hasDocument: !this.demo,
+       namespaces: settings.describe({ redactSecrets: true }).map(namespaceView),
+     }
+   }
+@@ -169,6 +175,7 @@ export class SettingsController extends TypertRemoteService {
+    */
+   @Remote
+   async openSettingsDocument(signal: AbortSignal): Promise<SettingsDocumentOpenValue> {
++    if (this.demo) throw new RemoteError('settings/rejected', '演示版不支持编辑原始配置', { ns: 'desktop' })
+     const settings = this.provider()
+     if (isAborted(signal)) throw new RemoteError('gateway/cancelled', 'settings document open was aborted', {})
+     let path: string
+@@ -200,6 +207,9 @@ export class SettingsController extends TypertRemoteService {
+     }
+     const settings = this.provider()
+     const namespace = parsed.data.ns
++    if (this.demo && !desktopPreferences.has(namespace)) {
++      throw new RemoteError('settings/rejected', '演示版仅支持修改界面偏好', { ns: namespace })
++    }
+     try {
+       if (mode === 'update') await settings.update(namespace, input, expectedRevision)
+       else if (mode === 'replace') await settings.replace(namespace, input, expectedRevision)
+diff --git a/packages/llm/llm-pi-ai/src/adapter.ts b/packages/llm/llm-pi-ai/src/adapter.ts
+index 7aca96e099..3943f7ddb1 100644
+--- a/packages/llm/llm-pi-ai/src/adapter.ts
++++ b/packages/llm/llm-pi-ai/src/adapter.ts
+@@ -64,7 +64,7 @@ import type {
+ import type { AttachmentStore, ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
+ import { brandString } from '@deepseek-ai/dsh-brand'
+ import { idleWatchdog, timeoutOf } from '@deepseek-ai/dsh-timeout'
+-import type { ResolvedPiAiProviderProfile } from './config.ts'
++import { resolveProfiles, type ResolvedPiAiProviderProfile } from './config.ts'
+ import { requestImageTarget, toPiContext } from './context.ts'
+ import { resolveImageRequestBudget } from './image-policy.ts'
+ import { conversationUpdates, createModels, getSupportedThinkingLevels } from './models.ts'
+@@ -114,6 +114,8 @@ export interface PiAiAdapterOptions {
+    * every request no matter how often the human signed in.
+    */
+   auth: PiAiAuthInjection
++  /** Optional request transport for a provider with its own authentication policy. */
++  fetch?: typeof globalThis.fetch
+   /**
+    * Synchronously prepare this call's headers before SDK dispatch. The input
+    * contains a fresh copy of profile headers; attribution is enforced afterward.
+@@ -299,6 +301,9 @@ function requestHeaders(
+  * restart; model descriptors come from the collection those profiles built.
+  */
+ export class PiAiAdapter extends LlmAdapter {
++  /** Use the same profile normalization for adapters created outside the config loader. */
++  static readonly resolveProfiles = resolveProfiles
++
+   private snapshot: PiAiSnapshot | undefined
+ 
+   constructor(private readonly config: PiAiAdapterOptions) {
+@@ -520,6 +525,7 @@ export class PiAiAdapter extends LlmAdapter {
+       let lastResponse: ProviderResponse | undefined
+       const events = snapshot.models.streamSimple(model, context, {
+         ...profileOptions(profile, reasoning, apiKey),
++        ...this.config.fetch === undefined ? {} : { fetch: this.config.fetch },
+         onResponse: (response) => { lastResponse = response },
+         ...options.temperature === undefined ? {} : { temperature: options.temperature },
+         ...options.maxTokens === undefined ? {} : { maxTokens: options.maxTokens },
